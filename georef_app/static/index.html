@@ -1,0 +1,602 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Georeference &amp; Mosaic</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Cpath d='M7 9l6-2 6 2 6-2v16l-6 2-6-2-6 2z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M13 7v16M19 9v16' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="ui.css">
+<script>try{const t=localStorage.getItem('gm.theme'); if(t) document.documentElement.dataset.theme=t;}catch(e){}</script>
+<script src="lib/leaflet.js"></script>
+<script src="lib/polygon-clipping.umd.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <!-- ============================== header -->
+  <header id="top">
+    <button class="icon-only ghostbtn" id="uiSide" title="Show / hide the sheet list ( [ )"><i data-i="sidebar"></i></button>
+    <div class="brand"><span class="logo"><i data-i="map"></i></span>
+      <div class="bt"><h1 id="projName">Sheets</h1><span class="sub">Georeference &amp; Mosaic</span></div></div>
+    <div id="tabs" class="seg">
+      <button id="tabGeo" class="on"><i data-i="crosshair"></i>Georeference</button>
+      <button id="tabMask" title="Masks: sheet areas and jigsaw cuts"><i data-i="scissors"></i>Masks</button>
+    </div>
+    <div class="grow"></div>
+    <label class="sel" title="Map background"><i data-i="layers"></i><select id="uiBase"></select></label>
+    <div class="seg small" title="Pane layout">
+      <button id="uiCols" class="icon-only" title="Sheet and map side by side"><i data-i="columns"></i></button>
+      <button id="uiRows" class="icon-only" title="Sheet above the map"><i data-i="rows"></i></button>
+    </div>
+    <button class="icon-only ghostbtn" id="uiTheme" title="Light / dark"><i data-i="moon"></i></button>
+    <button class="icon-only ghostbtn" id="uiHelp" title="Keyboard shortcuts ( ? )"><i data-i="help"></i></button>
+  </header>
+
+  <!-- ============================== sidebar -->
+  <aside id="side">
+    <div class="search"><i data-i="search"></i><input id="filter" placeholder="Filter: id, file, label, tier…"></div>
+    <div id="counts"></div>
+    <div id="list"></div>
+  </aside>
+  <div class="split v" id="splitSide" title="Drag to resize · double-click to reset"></div>
+
+  <!-- ============================== toolbar -->
+  <div id="bar">
+    <div class="cur"><i data-i="image"></i><span class="title" id="curTitle">Select a sheet</span></div>
+    <span id="gbar">
+      <span class="grp">
+        <button id="mMove" class="on" title="Drag the sheet on the map; Q/E rotate, +/- scale, arrows nudge"><i data-i="move"></i>Move / scale / rotate</button>
+        <button id="mPts" title="Click a point on the sheet (left), then the same place on the map (right)"><i data-i="target"></i>Control points</button>
+        <button id="mCorners" title="Pick the sheet's 4 corners on the left (click/drag), then drag them into place on the map"><i data-i="corners"></i>4 corners</button>
+      </span>
+      <span id="adj" class="grp">
+        <button data-r="-5" title="Rotate 5° anticlockwise (Q)"><i data-i="rotl"></i>5°</button><button data-r="-0.5" title="Rotate 0.5° anticlockwise"><i data-i="rotl"></i>.5°</button><button data-r="0.5" title="Rotate 0.5° clockwise"><i data-i="rotr"></i>.5°</button><button data-r="5" title="Rotate 5° clockwise (E)"><i data-i="rotr"></i>5°</button>
+        <span class="sep"></span>
+        <button data-s="0.9" title="Scale −10%"><i data-i="zoomout"></i>10%</button><button data-s="0.99" title="Scale −1% (−)"><i data-i="zoomout"></i>1%</button><button data-s="1.01" title="Scale +1% (+)"><i data-i="zoomin"></i>1%</button><button data-s="1.1" title="Scale +10%"><i data-i="zoomin"></i>10%</button>
+        <label class="chk" title="Dragging a yellow corner moves only that corner (perspective). Without this, corners scale + rotate the whole sheet. Hold Alt for the same."><input type="checkbox" id="freeCrn"> free corners</label>
+      </span>
+      <span id="crnctl" class="grp" style="display:none">
+        <label class="chk" title="Keep opposite edges parallel (affine fit of the 4 corners) instead of moving each corner freely"><input type="checkbox" id="crnPar"> keep parallel</label>
+        <button id="crnReset" title="Put the 4 picks back on the image corners"><i data-i="corners"></i>Corners = image corners</button>
+      </span>
+      <span id="ptsctl" class="grp" style="display:none">
+        <label class="sel">Fit <select id="fitMode"><option value="auto">auto</option><option value="similarity">similarity</option><option value="affine">affine</option><option value="projective">projective (4+ pts)</option></select></label>
+        <button id="clearPts" title="Remove all control points"><i data-i="trash"></i>Clear points</button>
+      </span>
+      <span class="grp">
+        <label class="rng" title="Sheet opacity on the map"><i data-i="eye"></i><input id="op" type="range" min="0" max="100" value="65"></label>
+        <button id="zoomTo" title="Zoom the map to this sheet"><i data-i="focus"></i>Zoom to sheet</button>
+        <label class="sel" title="How the other sheets are shown on the map">Others <select id="others"><option value="cut">jigsaw</option><option value="whole">whole sheets</option><option value="off">off</option></select></label>
+      </span>
+      <span class="grp">
+        <button id="resetT" title="Discard manual edits for this sheet"><i data-i="reset"></i>Reset</button>
+        <button id="exportAll" title="Write GCP VRTs for every placed sheet (manual where saved, automatic otherwise)"><i data-i="download"></i>Export VRTs</button>
+        <button id="save" class="pri" title="Save (S)"><i data-i="save"></i>Save</button>
+      </span>
+    </span>
+    <span id="mbar" style="display:none">
+      <span class="grp tools">
+        <button data-tool="pan" title="Pan; click a piece on the map to select it (P / Esc)"><i data-i="pointer"></i>Pan</button>
+        <button data-tool="add" title="Add to the shape: freehand drag, or click points and double-click (A)"><i data-i="plus"></i>Add</button>
+        <button data-tool="erase" title="Cut away: freehand drag, or click points and double-click (X)"><i data-i="eraser"></i>Erase</button>
+        <button data-tool="replace" title="Draw the whole shape anew (R)"><i data-i="pen"></i>Redraw</button>
+        <button data-tool="vertex" title="Drag vertices, right-click deletes, click a dot to insert (V)"><i data-i="nodes"></i>Vertices</button>
+        <button data-tool="wand" title="Magic wand: click a colour region (e.g. the white outside the plan) to cut it out of the area; Shift+click adds it (M)"><i data-i="wand"></i>Wand</button>
+      </span>
+      <span class="grp wandopts">
+        <label class="num" title="Wand colour tolerance (0-255)">tol <input id="mTol" type="number" value="30" min="0" max="255"></label>
+        <label class="num" title="Wand: islands inside the region larger than this many thumbnail px² are kept">keep&gt; <input id="mKeep" type="number" value="400" min="0"></label>
+      </span>
+      <span class="grp">
+        <button id="mUndo" class="icon-only" title="Undo (Ctrl+Z)"><i data-i="undo"></i></button>
+        <label class="chk" title="Snap cut edits to neighbouring pieces"><input type="checkbox" id="mSnap" checked> snap</label>
+        <label class="chk" title="Show the whole sheet faintly under its cut (W)"><input type="checkbox" id="mWhole"> whole sheet</label>
+        <label class="chk" title="Use this sheet in the jigsaw"><input type="checkbox" id="mInc"> in jigsaw</label>
+      </span>
+      <span class="grp">
+        <button id="mResetArea" title="Back to the automatically detected area"><i data-i="reset"></i>Reset area</button>
+        <button id="mUnlock" title="Let the cut be recomputed from the areas"><i data-i="unlock"></i>Unlock cut</button>
+        <button id="mWholeArea" title="Use the whole sheet image as the usable area (nothing trimmed)"><i data-i="maximize"></i>Whole sheet</button>
+        <button id="mDiscard" title="Drop unsaved edits"><i data-i="x"></i>Discard</button>
+        <button id="mRebuild" title="Recompute all unlocked cuts"><i data-i="refresh"></i>Rebuild</button>
+      </span>
+      <span class="grp">
+        <button id="mSave" title="Save edits, rebuild neighbours (S)"><i data-i="save"></i>Save</button>
+        <button id="mConfirm" class="pri" title="Save + lock this cut + go to the next sheet (C)"><i data-i="check"></i>Confirm</button>
+        <button id="mNext" title="Next sheet to check (N)"><i data-i="next"></i>Next</button>
+      </span>
+    </span>
+  </div>
+
+  <!-- ============================== panes -->
+  <main id="panes">
+    <section class="pane" id="paneL">
+      <div class="pane-head"><i data-i="image"></i><span class="pane-label" id="lLabel">Sheet</span></div>
+      <div id="left" class="mapbox"></div>
+    </section>
+    <div class="split" id="splitPanes" title="Drag to resize · double-click to reset"></div>
+    <section class="pane" id="paneR">
+      <div class="pane-head"><i data-i="globe"></i><span class="pane-label" id="rLabel">Map</span></div>
+      <div id="right" class="mapbox"></div>
+      <div id="gcpbox" style="display:none"></div>
+    </section>
+  </main>
+
+  <!-- ============================== status bar -->
+  <footer id="status"><span class="dot"></span><span id="msg">Ready</span><span class="grow"></span><span id="stHint"></span></footer>
+</div>
+
+<!-- keyboard help -->
+<div id="helpDlg" class="modal" hidden><div class="card">
+  <div class="card-h"><i data-i="help"></i><b>Keyboard shortcuts</b><span class="grow"></span><button class="icon-only ghostbtn" data-close><i data-i="x"></i></button></div>
+  <div class="cols">
+    <div><h4>Georeference</h4>
+      <p><kbd>Q</kbd> <kbd>E</kbd> rotate · <kbd>+</kbd> <kbd>−</kbd> scale · arrows nudge</p>
+      <p><kbd>S</kbd> save · drag yellow corners to scale/rotate · <kbd>Alt</kbd>+drag a corner moves only it</p>
+      <p>Control points: click the sheet (left), then the same place on the map (right)</p></div>
+    <div><h4>Masks</h4>
+      <p><kbd>P</kbd> pan · <kbd>A</kbd> add · <kbd>X</kbd> erase · <kbd>R</kbd> redraw · <kbd>V</kbd> vertices · <kbd>M</kbd> wand</p>
+      <p><kbd>S</kbd> save · <kbd>C</kbd> confirm · <kbd>N</kbd> next · <kbd>W</kbd> whole sheet · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo · <kbd>Esc</kbd> cancel</p>
+      <p>Wand: click a colour region to cut it out of the area; <kbd>Shift</kbd>+click adds it</p></div>
+    <div><h4>Layout</h4>
+      <p><kbd>[</kbd> hide / show the sheet list · <kbd>?</kbd> this help</p>
+      <p>Drag the bars between panels to resize them; double-click a bar to reset it</p></div>
+  </div>
+</div></div>
+<script>
+// ---------------------------------------------------------------- project config + UTM <-> WGS84
+// The project's working CRS is a WGS84 UTM zone (EPSG 326zz north / 327zz south), read from project.json.
+const CFG = (()=>{ const x=new XMLHttpRequest(); x.open('GET','api/config',false); x.send(); return JSON.parse(x.responseText); })();
+const UTMZ = CFG.epsg % 100, UTMS = Math.floor(CFG.epsg/100)===327, FN0 = UTMS ? 10000000 : 0;
+document.title = (CFG.name||'Georeference & Mosaic') + ' — Georeference & Mosaic';
+const a_=6378137, f_=1/298.257223563, k0=0.9996, e2=f_*(2-f_), ep2=e2/(1-e2), LON0=(UTMZ*6-183)*Math.PI/180;
+function ll2utm(lat, lon){
+  const p=lat*Math.PI/180, l=lon*Math.PI/180, s=Math.sin(p), c=Math.cos(p), t=Math.tan(p);
+  const N=a_/Math.sqrt(1-e2*s*s), T=t*t, C=ep2*c*c, A=c*(l-LON0);
+  const M=a_*((1-e2/4-3*e2*e2/64-5*e2**3/256)*p-(3*e2/8+3*e2*e2/32+45*e2**3/1024)*Math.sin(2*p)
+          +(15*e2*e2/256+45*e2**3/1024)*Math.sin(4*p)-(35*e2**3/3072)*Math.sin(6*p));
+  const E=k0*N*(A+(1-T+C)*A**3/6+(5-18*T+T*T+72*C-58*ep2)*A**5/120)+500000;
+  const Nn=k0*(M+N*t*(A*A/2+(5-T+9*C+4*C*C)*A**4/24+(61-58*T+T*T+600*C-330*ep2)*A**6/720));
+  return [E, Nn + FN0];
+}
+function utm2ll(E, Nn){
+  Nn -= FN0;
+  const x=E-500000, M=Nn/k0, mu=M/(a_*(1-e2/4-3*e2*e2/64-5*e2**3/256)), e1=(1-Math.sqrt(1-e2))/(1+Math.sqrt(1-e2));
+  const p1=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu)+(1097*e1**4/512)*Math.sin(8*mu);
+  const s=Math.sin(p1), c=Math.cos(p1), t=Math.tan(p1), N1=a_/Math.sqrt(1-e2*s*s), T1=t*t, C1=ep2*c*c, R1=a_*(1-e2)/Math.pow(1-e2*s*s,1.5), D=x/(N1*k0);
+  const lat=p1-(N1*t/R1)*(D*D/2-(5+3*T1+10*C1-4*C1*C1-9*ep2)*D**4/24+(61+90*T1+298*C1+45*T1*T1-252*ep2-3*C1*C1)*D**6/720);
+  const lon=LON0+(D-(1+2*T1+C1)*D**3/6+(5-2*C1+28*T1-3*C1*C1+8*ep2+24*T1*T1)*D**5/120)/c;
+  return [lat*180/Math.PI, lon*180/Math.PI];
+}
+const LL = (X,Y) => { const r=utm2ll(X,Y); return L.latLng(r[0], r[1]); };
+const UT = ll => ll2utm(ll.lat, ll.lng);
+
+// ---------------------------------------------------------------- state
+let APPMODE='geo', SHEETS=[], cur=null, A=null /* preview px -> UTM, 3x3 (affine or projective) */, gcps=[], pend=null, mode='move', dirty=false, corners=null;
+// transforms are 2x3 affines or 3x3 homographies (the '4 corners' mode makes projective ones)
+const as3 = M => M.length===3 ? M.map(r=>r.slice()) : [M[0].slice(), M[1].slice(), [0,0,1]];
+const ap = (M,x,y) => { const X=M[0][0]*x+M[0][1]*y+M[0][2], Y=M[1][0]*x+M[1][1]*y+M[1][2];
+  if(M.length<3) return [X,Y]; const w=M[2][0]*x+M[2][1]*y+M[2][2]; return [X/w,Y/w]; };
+const scaleCols = (M,k) => M.map(r=>[r[0]*k, r[1]*k, r[2]]);
+const toPrev = (At, s) => scaleCols(as3(At), s.tw/s.pw);
+const toThumb = (Ap, s) => scaleCols(as3(Ap), s.pw/s.tw);
+const sheetT = s => s.H || s.A;
+const isProj = M => M && M.length===3 && (Math.abs(M[2][0])>1e-14 || Math.abs(M[2][1])>1e-14);
+const mul3 = (a,b) => a.map((r,i)=>[0,1,2].map(j=>r[0]*b[0][j]+r[1]*b[1][j]+r[2]*b[2][j]));
+function inv3(m){ const [a,b,c]=m[0],[d,e,f]=m[1],[g,h,i]=m[2], A_=e*i-f*h, B=-(d*i-f*g), C=d*h-e*g, det=a*A_+b*B+c*C;
+  return [[A_/det,-(b*i-c*h)/det,(b*f-c*e)/det],[B/det,(a*i-c*g)/det,-(a*f-c*d)/det],[C/det,-(a*h-b*g)/det,(a*e-b*d)/det]]; }
+function homog(src,dst){       // least-squares homography (exact for 4 points), with point normalisation
+  const nz=p=>{ const n=p.length, cx=p.reduce((t,q)=>t+q[0],0)/n, cy=p.reduce((t,q)=>t+q[1],0)/n;
+    const d=p.reduce((t,q)=>t+Math.hypot(q[0]-cx,q[1]-cy),0)/n||1, k=Math.SQRT2/d; return [[k,0,-k*cx],[0,k,-k*cy],[0,0,1]]; };
+  const Ts=nz(src), Td=nz(dst), sp=src.map(q=>ap(Ts,q[0],q[1])), dp=dst.map(q=>ap(Td,q[0],q[1]));
+  const N=Array.from({length:8},()=>Array(8).fill(0)), v=Array(8).fill(0);
+  sp.forEach(([x,y],i)=>{ const [u,w]=dp[i], r1=[x,y,1,0,0,0,-x*u,-y*u], r2=[0,0,0,x,y,1,-x*w,-y*w];
+    for(let a=0;a<8;a++){ for(let b=0;b<8;b++) N[a][b]+=r1[a]*r1[b]+r2[a]*r2[b]; v[a]+=r1[a]*u+r2[a]*w; } });
+  const h=solve(N,v), H=mul3(inv3(Td), mul3([[h[0],h[1],h[2]],[h[3],h[4],h[5]],[h[6],h[7],1]], Ts)), k=H[2][2];
+  return H.map(r=>r.map(x=>x/k));
+}
+function quadCSS(w,h,P){       // CSS transform mapping an element of w x h px onto 4 screen points (TL,TR,BR,BL)
+  const H=homog([[0,0],[w,0],[w,h],[0,h]], P);
+  return `matrix3d(${H[0][0]},${H[1][0]},0,${H[2][0]},${H[0][1]},${H[1][1]},0,${H[2][1]},0,0,1,0,${H[0][2]},${H[1][2]},0,${H[2][2]})`;
+}
+const msg = t => document.getElementById('msg').textContent = t;
+
+// ---------------------------------------------------------------- maps
+const L1 = L.map('left', {crs:L.CRS.Simple, minZoom:-6, maxZoom:4, zoomSnap:0.25, attributionControl:false});
+const R1 = L.map('right', {zoomAnimation:false, maxZoom:20, zoomSnap:0.25}).setView([CFG.center[1], CFG.center[0]], CFG.zoom||12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:20, maxNativeZoom:19, attribution:'© OpenStreetMap contributors'}).addTo(R1);
+const wardsLayer=L.geoJSON(null,{style:{color:'#1f5fbf',weight:2,dashArray:'6 4',fill:false},interactive:false}).addTo(R1);
+const BND = CFG.boundaries || {};
+if(BND.file){
+  fetch('boundaries.geojson').then(r=>r.json()).then(g=>{
+    wardsLayer.addData(g);
+    if(BND.label_field) wardsLayer.eachLayer(l=>l.bindTooltip(String(l.feature.properties[BND.label_field]??''),{permanent:true,direction:'center',className:'ward-lbl'}));
+  }).catch(()=>{});
+  L.control.layers(null,{[BND.title||'Boundaries']:wardsLayer},{position:'topright',collapsed:false}).addTo(R1);
+}
+let leftImg=null, ovl=null, fpLayer=L.layerGroup().addTo(R1), lMarks=L.layerGroup().addTo(L1), rMarks=L.layerGroup().addTo(R1), ghost=null;
+
+// affine image overlay on the right map
+function placeOverlay(){
+  if(!ovl) return;
+  if(!A){ ovl.style.display='none'; return; }
+  ovl.style.display='';
+  const s=cur, P=[[0,0],[s.pw,0],[s.pw,s.ph],[0,s.ph]].map(q=>{ const p=R1.latLngToLayerPoint(LL(...ap(A,...q))); return [p.x,p.y]; });
+  ovl.style.transform=quadCSS(s.pw,s.ph,P);
+}
+R1.on('zoomend viewreset', placeOverlay);
+
+// footprints of all placed sheets (context for edge matching)
+function drawFootprints(){
+  fpLayer.clearLayers(); if(APPMODE==='masks') return;
+  for(const s of SHEETS){
+    if(!s.A || s.dup_of || (cur && s.id===cur.id)) continue;
+    const Ap=toPrev(sheetT(s),s), pts=[[0,0],[s.pw,0],[s.pw,s.ph],[0,s.ph]].map(q=>LL(...ap(Ap,...q)));
+    const col = s.tier==='manual' ? '#1e8449' : s.tier==='unplaced' ? '#999' : '#555';
+    L.polygon(pts,{color:col,weight:1,fill:false,interactive:false}).addTo(fpLayer);
+    L.tooltip({permanent:true,direction:'center',className:'fp-lbl'}).setLatLng(pts[0]).setContent(s.id).addTo(fpLayer);
+  }
+}
+
+// ---------------------------------------------------------------- labels
+// groups (project.json "groups": {key: label}, in display order) and a free-text label per sheet
+const ZONE = CFG.groups || {};
+const ZORD = Object.fromEntries(Object.keys(ZONE).map((k,i)=>[k,i]));
+const zo = new Proxy({}, {get:(t,k)=> (k in ZORD ? ZORD[k] : 999)});
+const wardName = s => s.ward || '';
+const where = s => [ZONE[s.zone]||s.zone, wardName(s)].filter(Boolean).join(' · ');
+document.getElementById('projName').textContent = CFG.name || 'Sheets';
+
+// ---------------------------------------------------------------- list
+function centreLL(s){ if(!s.A) return null; const c=ap(sheetT(s), s.tw/2, s.th/2); return utm2ll(...c); }
+function renderList(){
+  if(APPMODE==='masks') return renderMaskList();
+  const q=document.getElementById('filter').value.toLowerCase().trim();
+  const el=document.getElementById('list'); el.innerHTML='';
+  const byZone=(a,b)=>(zo[a.zone]-zo[b.zone])||(a.ward||'').localeCompare(b.ward||'')||a.id.localeCompare(b.id);
+  const vis=SHEETS.filter(s=>!s.dup_of), un=vis.filter(s=>!s.A).sort(byZone), pl=vis.filter(s=>s.A).sort(byZone);
+  document.getElementById('counts').textContent = `${vis.length} sheets · ${un.length} unplaced · ${vis.filter(s=>s.tier==='manual').length} saved manually · ${SHEETS.length-vis.length} duplicate scans hidden`;
+  const grp=(title, arr)=>{
+    const rows=arr.filter(s=>!q || `${s.id} ${s.file} ${s.ward} ${wardName(s)} ${ZONE[s.zone]} ${s.tier}`.toLowerCase().includes(q));
+    if(!rows.length) return;
+    const h=document.createElement('div'); h.className='grp'; h.textContent=`${title} (${rows.length})`; el.appendChild(h);
+    for(const s of rows){
+      const d=document.createElement('div'); d.className='item'+(cur&&cur.id===s.id?' sel':''); d.dataset.id=s.id;
+      const c=centreLL(s);
+      d.innerHTML=`<div class="t"><span class="f">${s.id} · ${s.file}</span><span class="tag ${s.tier}">${s.tier}</span></div>
+        <div class="s">${where(s)}${c?`<br>${c[0].toFixed(5)}, ${c[1].toFixed(5)}`:''}</div>`;
+      d.onclick=()=>select(s.id);
+      el.appendChild(d);
+    }
+  };
+  grp('Not georeferenced', un);
+  grp('Georeferenced', pl);
+}
+document.getElementById('filter').oninput=renderList;
+
+// ---------------------------------------------------------------- select a sheet
+function select(id){
+  if(APPMODE==='masks') return MS.select(id);
+  if(dirty && !confirm('Unsaved changes on '+cur.id+'. Discard them?')) return;
+  const prevId=cur&&cur.id;
+  cur=SHEETS.find(s=>s.id===id); dirty=false; pend=null; corners=null;
+  A = cur.A ? toPrev(sheetT(cur), cur) : null;
+  const k=cur.pw/cur.tw;
+  gcps=(cur.gcps||[]).map(g=>({px:g.px*k, py:g.py*k, X:g.X, Y:g.Y}));
+  document.getElementById('curTitle').textContent=`${cur.id} · ${cur.file} · ${where(cur)}`;
+  document.getElementById('lLabel').textContent=`Sheet ${cur.id} (${cur.pw}×${cur.ph} px)`;
+  // left viewer
+  if(leftImg) L1.removeLayer(leftImg);
+  const b=[[-cur.ph,0],[0,cur.pw]];
+  leftImg=L.imageOverlay('thumbs/'+cur.id+'.png', b).addTo(L1);
+  L1.fitBounds(b);
+  // right overlay
+  if(ovl) ovl.remove();
+  ovl=document.createElement('img'); ovl.src='thumbs/'+cur.id+'.png'; ovl.className='sheet-ovl';
+  ovl.width=cur.pw; ovl.height=cur.ph; ovl.style.opacity=document.getElementById('op').value/100;
+  R1.getPanes().overlayPane.appendChild(ovl);
+  if(!A){ startAtView(); msg('Not georeferenced yet: the sheet is placed in the map centre at an approximate 1966 scale. Move it, or add control points.'); }
+  else { zoomTo(); msg(cur.source || ''); }
+  placeOverlay(); drawFootprints(); if(mode==='corners') initCorners(); drawMarks(); renderList();
+  if(typeof MS!=='undefined') MS.geoSelected(prevId, id);
+}
+function startAtView(){
+  // drop the sheet at the map centre at the typical sheet scale (~1650 m wide image)
+  const c=UT(R1.getCenter()), mpp=1650/cur.pw;
+  A=[[mpp,0,c[0]-mpp*cur.pw/2],[0,-mpp,c[1]+mpp*cur.ph/2],[0,0,1]];
+}
+function zoomTo(){
+  if(!A) return;
+  const pts=[[0,0],[cur.pw,0],[cur.pw,cur.ph],[0,cur.ph]].map(q=>LL(...ap(A,...q)));
+  R1.fitBounds(L.latLngBounds(pts).pad(0.15));
+}
+document.getElementById('zoomTo').onclick=zoomTo;
+document.getElementById('op').oninput=e=>{ if(ovl) ovl.style.opacity=e.target.value/100; };
+
+// ---------------------------------------------------------------- mode 1: move / scale / rotate
+function setMode(m){
+  mode=m;
+  document.getElementById('mMove').classList.toggle('on', m==='move');
+  document.getElementById('mPts').classList.toggle('on', m==='pts');
+  document.getElementById('mCorners').classList.toggle('on', m==='corners');
+  document.getElementById('adj').style.display = m==='move' ? '' : 'none';
+  document.getElementById('ptsctl').style.display = m==='pts' ? '' : 'none';
+  document.getElementById('crnctl').style.display = m==='corners' ? '' : 'none';
+  document.getElementById('gcpbox').style.display = m==='pts' ? '' : 'none';
+  if(m!=='move') R1.dragging.enable();
+  document.getElementById('rLabel').textContent = m==='move'
+    ? 'Map — click any sheet to select it · drag inside it to move · yellow corners: scale+rotate (Alt or "free corners": move one corner) · round handle: rotate · Q/E · +/− · arrows'
+    : m==='corners' ? 'Map — drag the 4 blue corners to where the sheet corners belong'
+    : 'Map — click the matching point (after clicking the sheet)';
+  document.getElementById('lLabel').textContent = cur ? (m==='pts' ? `Sheet ${cur.id} — click a point`
+    : m==='corners' ? `Sheet ${cur.id} — click near a corner (or drag it) to pick the sheet's real corner`
+    : `Sheet ${cur.id} (${cur.pw}×${cur.ph} px)`) : 'Sheet';
+  if(m==='corners') initCorners();
+  drawMarks();
+}
+document.getElementById('mMove').onclick=()=>setMode('move');
+document.getElementById('mPts').onclick=()=>setMode('pts');
+document.getElementById('mCorners').onclick=()=>setMode('corners');
+
+// ---------------------------------------------------------------- mode 3: 4 corners (projective)
+// corners[i] = {px,py} on the sheet (preview px) + {X,Y} on the map. Each corner moves freely, so the fit is a
+// homography (perspective); 'keep parallel' fits an affine instead.
+const CRN_LBL=['TL','TR','BR','BL'];
+function initCorners(){
+  if(!cur || !A) return;
+  let pix;
+  if(corners) pix=corners.map(c=>[c.px,c.py]);
+  else if(gcps.length===4 && /corner/i.test(cur.method||'')) pix=gcps.map(g=>[g.px,g.py]);
+  else pix=[[0,0],[cur.pw,0],[cur.pw,cur.ph],[0,cur.ph]];
+  corners=pix.map(([px,py])=>{ const q=ap(A,px,py); return {px,py,X:q[0],Y:q[1]}; });
+}
+function fitCorners(){
+  if(!corners) return;
+  gcps=corners.map(c=>({...c}));
+  A = document.getElementById('crnPar').checked ? as3(fitAffine(gcps)) : homog(corners.map(c=>[c.px,c.py]), corners.map(c=>[c.X,c.Y]));
+  dirty=true; placeOverlay(); status();
+}
+function drawCorners(){
+  const ic=i=>L.divIcon({className:'crn-ico', html:CRN_LBL[i]});
+  corners.forEach((c,i)=>{
+    const lm=L.marker([-c.py,c.px],{icon:ic(i),draggable:true}).addTo(lMarks);
+    lm.on('drag',ev=>{ const ll=ev.target.getLatLng(); c.px=Math.max(0,Math.min(cur.pw,ll.lng)); c.py=Math.max(0,Math.min(cur.ph,-ll.lat)); fitCorners(); });
+    lm.on('dragend',()=>drawMarks());
+    const rm=L.marker(LL(c.X,c.Y),{icon:ic(i),draggable:true}).addTo(rMarks);
+    rm.on('drag',ev=>{ const u=UT(ev.target.getLatLng()); c.X=u[0]; c.Y=u[1]; fitCorners(); });
+    rm.on('dragend',()=>drawMarks());
+  });
+  const line=corners.map(c=>LL(c.X,c.Y)); L.polygon(line,{color:'#0b63ce',weight:1.5,dashArray:'5 4',fill:false,interactive:false}).addTo(rMarks);
+  L.polygon(corners.map(c=>[-c.py,c.px]),{color:'#0b63ce',weight:1.5,dashArray:'5 4',fill:false,interactive:false}).addTo(lMarks);
+}
+document.getElementById('crnReset').onclick=()=>{ if(!corners) return; const pix=[[0,0],[cur.pw,0],[cur.pw,cur.ph],[0,cur.ph]];
+  corners.forEach((c,i)=>{ c.px=pix[i][0]; c.py=pix[i][1]; }); fitCorners(); drawMarks(); };
+document.getElementById('crnPar').onchange=()=>{ fitCorners(); drawMarks(); };
+
+function centreUTM(){ return ap(A, cur.pw/2, cur.ph/2); }
+function rotScale(deg, sc){
+  if(!A) return;
+  const c=centreUTM(), r=deg*Math.PI/180, cs=Math.cos(r)*sc, sn=Math.sin(r)*sc;
+  // rotate/scale about the sheet centre on the map: works for affine and projective transforms
+  A=mul3([[cs,-sn,c[0]-cs*c[0]+sn*c[1]],[sn,cs,c[1]-sn*c[0]-cs*c[1]],[0,0,1]], as3(A));
+  dirty=true; placeOverlay(); drawMarks(); status();
+}
+function shift(dx,dy,live){ if(!A) return; A=mul3([[1,0,dx],[0,1,dy],[0,0,1]], as3(A)); dirty=true; placeOverlay(); if(!live) drawMarks(); else rMarks.clearLayers(); status(); }
+document.querySelectorAll('#adj button').forEach(b=>b.onclick=()=>{
+  if(b.dataset.r) rotScale(-parseFloat(b.dataset.r),1); else rotScale(0,parseFloat(b.dataset.s));
+});
+// drag on the map moves the sheet (in move mode), unless Ctrl is held (then the map pans)
+// On the main map: drag INSIDE the selected sheet moves it; drag elsewhere pans; click another sheet to select it.
+let dragFrom=null, dragMoved=false, justDragged=false;
+function inCurrent(X,Y){ if(!A||!cur) return false; const q=ap(inv3(as3(A)),X,Y); return q[0]>=0&&q[1]>=0&&q[0]<=cur.pw&&q[1]<=cur.ph; }
+R1.on('mousedown', e=>{
+  if(APPMODE!=='geo' || mode!=='move' || !A || e.originalEvent.ctrlKey || e.originalEvent.button!==0) return;
+  if(e.originalEvent.target.closest && e.originalEvent.target.closest('.leaflet-marker-icon')) return;   // a handle
+  const u=UT(e.latlng); if(!inCurrent(u[0],u[1])) return;      // outside the selected sheet: normal pan / click
+  R1.dragging.disable(); dragFrom=u; dragMoved=false;
+});
+R1.on('mousemove', e=>{
+  if(!dragFrom) return;
+  const p=UT(e.latlng); dragMoved=true; shift(p[0]-dragFrom[0], p[1]-dragFrom[1], true); dragFrom=p;
+});
+const endDrag=()=>{ if(dragFrom){ dragFrom=null; R1.dragging.enable(); if(dragMoved){ justDragged=true; setTimeout(()=>justDragged=false,50); drawMarks(); } } };
+R1.on('mouseup', endDrag); document.addEventListener('mouseup', endDrag);
+
+// which sheet is at a map point: the jigsaw piece there (one sheet per point), else the smallest footprint
+function pip(ring,x,y){ let c=false; for(let i=0,j=ring.length-1;i<ring.length;j=i++){ const a=ring[i], b=ring[j];
+  if(((a[1]>y)!==(b[1]>y)) && (x < (b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])) c=!c; } return c; }
+const inMP = (mp,x,y) => mp.some(poly => pip(poly[0],x,y) && !poly.slice(1).some(h=>pip(h,x,y)));
+function sheetAt(X,Y){
+  if(typeof MS!=='undefined') for(const id in MS.recs){ const r=MS.recs[id]; if(r.include && r.cut && r.cut.length && inMP(r.cut,X,Y)) return id; }
+  let best=null, ba=Infinity;
+  for(const s of SHEETS){ if(!s.A || s.dup_of) continue; const T=sheetT(s), q=ap(inv3(as3(T)),X,Y);
+    if(q[0]>=0&&q[1]>=0&&q[0]<=s.tw&&q[1]<=s.th){ const a=s.tw*s.th*Math.abs(T[0][0]*T[1][1]-T[0][1]*T[1][0]); if(a<ba){ ba=a; best=s.id; } } }
+  return best;
+}
+R1.on('click', e=>{
+  if(APPMODE!=='geo' || mode==='pts' || justDragged || !cur) return;
+  const u=UT(e.latlng); if(inCurrent(u[0],u[1])) return;
+  const id=sheetAt(u[0],u[1]);
+  if(id && id!==cur.id){ select(id); const it=document.querySelector('#list .item.sel'); if(it) it.scrollIntoView({block:'nearest'}); }
+});
+
+// transform handles on the main map (move mode): corners scale+rotate about the opposite corner,
+// Shift+drag a corner moves only that corner (perspective), the round handle rotates about the centre
+// (Leaflet won't start a marker drag with Shift held, so the free-corner modifier is Alt, or the 'free corners' box)
+let ALT=false; document.addEventListener('keydown',e=>{ if(e.key==='Alt'){ ALT=true; e.preventDefault(); } });
+document.addEventListener('keyup',e=>{ if(e.key==='Alt'){ ALT=false; e.preventDefault(); } }); window.addEventListener('blur',()=>ALT=false);
+const freeCorner = () => ALT || document.getElementById('freeCrn').checked;
+function drawTfHandles(){
+  if(!A || !cur) return;
+  const W_=cur.pw, H_=cur.ph, C=[[0,0],[W_,0],[W_,H_],[0,H_]], U=C.map(q=>ap(A,...q));
+  L.polygon(U.map(q=>LL(...q)),{color:'#ffd400',weight:2.5,fill:false,interactive:false}).addTo(rMarks);
+  C.forEach((q,i)=>{
+    const m=L.marker(LL(...U[i]),{icon:L.divIcon({className:'tf-h'}),draggable:true,keyboard:false,zIndexOffset:1000}).addTo(rMarks);
+    let A0=null, anc=null, v0=null;
+    m.on('dragstart',()=>{ A0=as3(A); anc=ap(A0,...C[(i+2)%4]); const p=ap(A0,...q); v0=[p[0]-anc[0],p[1]-anc[1]]; });
+    m.on('drag',ev=>{
+      const u=UT(ev.target.getLatLng());
+      if(freeCorner()){ const P=C.map((c,j)=> j===i ? u : ap(A0,...c)); A=homog(C,P); }
+      else { const v1=[u[0]-anc[0],u[1]-anc[1]], sc=Math.hypot(...v1)/Math.hypot(...v0), th=Math.atan2(v1[1],v1[0])-Math.atan2(v0[1],v0[0]);
+        const cs=Math.cos(th)*sc, sn=Math.sin(th)*sc;
+        A=mul3([[cs,-sn,anc[0]-cs*anc[0]+sn*anc[1]],[sn,cs,anc[1]-sn*anc[0]-cs*anc[1]],[0,0,1]], A0); }
+      dirty=true; placeOverlay(); status();
+    });
+    m.on('dragend',()=>drawMarks());
+  });
+  // rotation handle beyond the top edge
+  const ctr=ap(A,W_/2,H_/2), top=ap(A,W_/2,0), d=[top[0]-ctr[0],top[1]-ctr[1]], rp=[top[0]+d[0]*0.18, top[1]+d[1]*0.18];
+  L.polyline([LL(...top),LL(...rp)],{color:'#ffd400',weight:2,interactive:false}).addTo(rMarks);
+  const rm=L.marker(LL(...rp),{icon:L.divIcon({className:'tf-r'}),draggable:true,keyboard:false,zIndexOffset:1000}).addTo(rMarks);
+  let A0=null, c0=null, a0=0;
+  rm.on('dragstart',ev=>{ A0=as3(A); c0=ap(A0,W_/2,H_/2); const u=UT(ev.target.getLatLng()); a0=Math.atan2(u[1]-c0[1],u[0]-c0[0]); });
+  rm.on('drag',ev=>{ const u=UT(ev.target.getLatLng()), th=Math.atan2(u[1]-c0[1],u[0]-c0[0])-a0, cs=Math.cos(th), sn=Math.sin(th);
+    A=mul3([[cs,-sn,c0[0]-cs*c0[0]+sn*c0[1]],[sn,cs,c0[1]-sn*c0[0]-cs*c0[1]],[0,0,1]], A0); dirty=true; placeOverlay(); status(); });
+  rm.on('dragend',()=>drawMarks());
+}
+document.addEventListener('keydown', e=>{
+  if(APPMODE==='masks' || !cur || e.target.tagName==='INPUT' || e.target.tagName==='SELECT') return;
+  const mpp=A? Math.hypot(A[0][0],A[1][0]) : 1, step=(e.shiftKey?10:2)*mpp*cur.pw/400;
+  if(e.key==='s'||e.key==='S'){ e.preventDefault(); save(); return; }
+  if(mode!=='move') return;
+  if(e.key==='q') rotScale(e.shiftKey?2:0.2,1);
+  else if(e.key==='e') rotScale(e.shiftKey?-2:-0.2,1);
+  else if(e.key==='+'||e.key==='=') rotScale(0,e.shiftKey?1.05:1.005);
+  else if(e.key==='-'||e.key==='_') rotScale(0,e.shiftKey?0.95:0.995);
+  else if(e.key==='ArrowLeft') shift(-step,0); else if(e.key==='ArrowRight') shift(step,0);
+  else if(e.key==='ArrowUp') shift(0,step); else if(e.key==='ArrowDown') shift(0,-step);
+  else return;
+  e.preventDefault();
+});
+
+// ---------------------------------------------------------------- mode 2: control points
+const ico=(n,p)=>L.divIcon({className:'gcp-ico'+(p?' pend':''), html:String(n)});
+L1.on('click', e=>{
+  if(mode==='corners' && cur && corners){        // pick: the nearest corner jumps to the clicked spot on the sheet
+    const px=Math.max(0,Math.min(cur.pw,e.latlng.lng)), py=Math.max(0,Math.min(cur.ph,-e.latlng.lat));
+    let bi=0, bd=1e18; corners.forEach((c,i)=>{ const d=Math.hypot(c.px-px,c.py-py); if(d<bd){ bd=d; bi=i; } });
+    corners[bi].px=px; corners[bi].py=py; fitCorners(); drawMarks();
+    msg(`${CRN_LBL[bi]} picked — now drag ${CRN_LBL[bi]} on the map to where that corner belongs`); return;
+  }
+  if(mode!=='pts' || !cur) return;
+  const px=e.latlng.lng, py=-e.latlng.lat;
+  if(px<0||py<0||px>cur.pw||py>cur.ph) return;
+  pend={px,py}; drawMarks();
+  msg('Now click the same place on the map (right). Esc cancels.');
+});
+R1.on('click', e=>{
+  if(mode!=='pts' || !cur || !pend) return;
+  const u=UT(e.latlng); gcps.push({px:pend.px, py:pend.py, X:u[0], Y:u[1]}); pend=null;
+  refit(); drawMarks();
+});
+document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ pend=null; drawMarks(); msg(''); } });
+document.getElementById('clearPts').onclick=()=>{ gcps=[]; pend=null; dirty=true; drawMarks(); };
+document.getElementById('fitMode').onchange=()=>{ refit(); drawMarks(); };
+
+function solve(M, v){ // gaussian elimination, M n x n
+  const n=v.length; M=M.map(r=>r.slice()); v=v.slice();
+  for(let i=0;i<n;i++){ let p=i; for(let r=i+1;r<n;r++) if(Math.abs(M[r][i])>Math.abs(M[p][i])) p=r;
+    [M[i],M[p]]=[M[p],M[i]]; [v[i],v[p]]=[v[p],v[i]];
+    for(let r=i+1;r<n;r++){ const f=M[r][i]/M[i][i]; for(let c=i;c<n;c++) M[r][c]-=f*M[i][c]; v[r]-=f*v[i]; } }
+  const x=new Array(n); for(let i=n-1;i>=0;i--){ let s=v[i]; for(let c=i+1;c<n;c++) s-=M[i][c]*x[c]; x[i]=s/M[i][i]; } return x;
+}
+function fitAffine(g){
+  const N=[[0,0,0],[0,0,0],[0,0,0]], bx=[0,0,0], by=[0,0,0];
+  for(const q of g){ const r=[q.px,q.py,1]; for(let i=0;i<3;i++){ for(let j=0;j<3;j++) N[i][j]+=r[i]*r[j]; bx[i]+=r[i]*q.X; by[i]+=r[i]*q.Y; } }
+  const ax=solve(N,bx), ay=solve(N,by); return [ax, ay];
+}
+function fitSimilarity(g){ // X = a*px + b*py + c ; Y = b*px - a*py + d   (image y down, map y up, no reflection)
+  const N=[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]], v=[0,0,0,0];
+  for(const q of g){
+    const r1=[q.px, q.py, 1, 0], r2=[-q.py, q.px, 0, 1];
+    for(let i=0;i<4;i++){ for(let j=0;j<4;j++) N[i][j]+=r1[i]*r1[j]+r2[i]*r2[j]; v[i]+=r1[i]*q.X+r2[i]*q.Y; }
+  }
+  const [a,b,c,d]=solve(N,v); return [[a,b,c],[b,-a,d]];
+}
+function refit(){
+  dirty=true;
+  const n=gcps.length, m=document.getElementById('fitMode').value;
+  if(n===1 && A){ const p=ap(A,gcps[0].px,gcps[0].py); shift(gcps[0].X-p[0], gcps[0].Y-p[1]); }
+  else if(n===2 || (n>=3 && m==='similarity')) A=as3(fitSimilarity(gcps));
+  else if(n>=4 && m==='projective') A=homog(gcps.map(g=>[g.px,g.py]), gcps.map(g=>[g.X,g.Y]));
+  else if(n>=3) A=as3(fitAffine(gcps));
+  placeOverlay(); status();
+}
+function residuals(){ return gcps.map(g=>{ const p=ap(A,g.px,g.py); return Math.hypot(p[0]-g.X,p[1]-g.Y); }); }
+function status(){
+  if(!A) return;
+  const mpp=Math.hypot(A[0][0],A[1][0])*cur.pw/cur.tw, rot=Math.atan2(A[1][0],A[0][0])*180/Math.PI, c=utm2ll(...centreUTM());
+  let t=`${mpp.toFixed(3)} m/thumb-px · rot ${rot.toFixed(2)}° · centre ${c[0].toFixed(5)}, ${c[1].toFixed(5)}`;
+  if(gcps.length>=3){ const r=residuals(); t+=` · RMS ${Math.sqrt(r.reduce((s,x)=>s+x*x,0)/r.length).toFixed(1)} m`; }
+  msg(t+(dirty?' · unsaved':''));
+}
+function drawMarks(){
+  lMarks.clearLayers(); rMarks.clearLayers(); if(ghost){ R1.removeLayer(ghost); ghost=null; }
+  const box=document.getElementById('gcpbox');
+  if(mode==='corners'){ if(corners) drawCorners(); return; }
+  if(mode==='move'){ if(APPMODE==="geo") drawTfHandles(); return; }
+  if(mode!=='pts'){ return; }
+  const r=A&&gcps.length>=3? residuals():[];
+  gcps.forEach((g,i)=>{
+    const lm=L.marker([-g.py,g.px],{icon:ico(i+1),draggable:true}).addTo(lMarks);
+    lm.on('dragend',ev=>{ const ll=ev.target.getLatLng(); g.px=ll.lng; g.py=-ll.lat; refit(); drawMarks(); });
+    const rm=L.marker(LL(g.X,g.Y),{icon:ico(i+1),draggable:true}).addTo(rMarks);
+    rm.on('dragend',ev=>{ const u=UT(ev.target.getLatLng()); g.X=u[0]; g.Y=u[1]; refit(); drawMarks(); });
+  });
+  if(pend){
+    L.marker([-pend.py,pend.px],{icon:ico(gcps.length+1,true)}).addTo(lMarks);
+    if(A){ ghost=L.marker(LL(...ap(A,pend.px,pend.py)),{icon:L.divIcon({className:'ghost'}),interactive:false}).addTo(R1); }
+  }
+  let h=`<b>Control points</b> (${gcps.length}) — click sheet, then map. Drag markers to adjust.<table><tr><th>#</th><th>px</th><th>py</th><th>resid m</th><th></th></tr>`;
+  const k=cur?cur.tw/cur.pw:1;
+  gcps.forEach((g,i)=>{ h+=`<tr><td>${i+1}</td><td>${(g.px*k).toFixed(0)}</td><td>${(g.py*k).toFixed(0)}</td><td>${r.length?r[i].toFixed(1):'–'}</td><td><a href="#" data-del="${i}">✕</a></td></tr>`; });
+  h+='</table><div id="help">1 point = shift · 2 = similarity · 3+ = affine (or similarity). Pixel columns are thumbnail pixels.</div>';
+  box.innerHTML=h;
+  box.querySelectorAll('[data-del]').forEach(a=>a.onclick=ev=>{ ev.preventDefault(); gcps.splice(+a.dataset.del,1); if(gcps.length) refit(); drawMarks(); });
+}
+
+// ---------------------------------------------------------------- save / reset
+async function save(){
+  if(!cur || !A){ msg('Nothing to save'); return; }
+  const k=cur.tw/cur.pw;
+  const At=toThumb(A,cur), gt=gcps.map(g=>({px:g.px*k, py:g.py*k, X:g.X, Y:g.Y}));
+  const r=gcps.length>=3? residuals():[], proj=isProj(At);
+  const method = mode==='corners' ? `4 corners (${proj?'projective':'affine'})` : gcps.length>=2 ? `${gcps.length} control points${proj?' (projective)':''}` : 'move/scale/rotate';
+  const body={id:cur.id, A:At.slice(0,2), H: proj?At:null, gcps:gt, method,
+              rms: r.length? Math.sqrt(r.reduce((s,x)=>s+x*x,0)/r.length):null};
+  msg('Saving…');
+  const res=await fetch('api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)}));
+  if(!res.ok){ msg('Save failed: '+res.error); alert('Save failed:\n'+res.error+'\n'+(res.tb||'')); return; }
+  Object.assign(cur,{A:At.slice(0,2),H:body.H,gcps:gt,method,tier:'manual',source:'manual ('+body.method+')'}); dirty=false;
+  msg(`Saved ${cur.id} (${method}): ${res.n_gcps||''} GCPs · source VRT ${res.pdf_size?res.pdf_size.join('×'):''} px${res.pdf_dpi?' @ '+res.pdf_dpi+' dpi':''} · jigsaw rebuilt`);
+  renderList(); drawFootprints(); if(typeof MS!=='undefined') MS.reload();
+}
+document.getElementById('save').onclick=save;
+document.getElementById('exportAll').onclick=async()=>{
+  msg('Exporting VRTs for all placed sheets…');
+  const r=await fetch('api/export_all',{method:'POST',body:'{}'}).then(r=>r.json()).catch(e=>({ok:false,error:String(e)}));
+  msg(r.ok ? `Exported ${r.written} sheets to manual\\vrt · ${r.unplaced.length} still unplaced` : 'Export failed: '+r.error);
+};
+document.getElementById('resetT').onclick=async()=>{
+  if(!cur) return;
+  if(cur.tier==='manual'){
+    if(!confirm('Remove the saved manual georeference for '+cur.id+'? (a .bak copy is kept)')) return;
+    await fetch('api/reset',{method:'POST',body:JSON.stringify({id:cur.id})});
+    await load(); dirty=false; select(cur.id); return;
+  }
+  dirty=false; select(cur.id);
+};
+window.addEventListener('beforeunload', e=>{ if(dirty){ e.preventDefault(); e.returnValue=''; } });
+
+async function load(){
+  SHEETS=await fetch('api/sheets',{cache:'no-store'}).then(r=>r.json());
+  if(cur) cur=SHEETS.find(s=>s.id===cur.id);
+  renderList(); drawFootprints();
+}
+load().then(()=>{ const first=SHEETS.filter(s=>!s.A).sort((a,b)=>(zo[a.zone]-zo[b.zone])||(a.ward||'').localeCompare(b.ward||'')||a.id.localeCompare(b.id))[0]||SHEETS[0]; select(first.id); setMode('move'); });
+</script>
+<script src="masks.js"></script>
+<script src="wand.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
